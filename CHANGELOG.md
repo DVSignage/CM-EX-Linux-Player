@@ -5,6 +5,14 @@ All notable changes to the CM:EX Linux Player.
 ## [Unreleased]
 
 ### Fixed
+- Ubuntu's own dialogs could sit over the content ("Ubuntu 26.04 LTS Upgrade
+  Available", crash reports, update notices): the player closed popups once,
+  at start, and only by exact process name, which never matches these Python
+  scripts. Now (`cmx/popups.py`), as the desktop user and without root, it
+  stops them being launched (update-notifier's autostart entry overridden,
+  its systemd user units and the snap firmware notifier masked, its notices
+  turned off) and closes any that still appear every 15 s, matching scripts
+  by command line (`[POPUPS] closed check-new-release-gtk`).
 - CMS previews and NDI output found no page when Chromium's DevTools port
   came up on `[::1]` only (it does when 127.0.0.1:9333 is still held as it
   starts, e.g. right after a restart): the client now tries both loopbacks
