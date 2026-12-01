@@ -14,7 +14,6 @@ import json
 import logging
 import os
 import signal
-import subprocess
 import sys
 import time
 import uuid
@@ -26,7 +25,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from . import VERSION
-from . import cdp, display
+from . import cdp, display, popups
 from . import faults as F
 from . import inventory as inv
 from .browser import Browser, find_chromium
@@ -69,6 +68,7 @@ PENDING_INTERVAL = 15.0
 TELEMETRY_INTERVAL = 60.0
 HEALTH_INTERVAL = 60.0
 INFO_INTERVAL = 30.0
+POPUP_INTERVAL = 15.0        # the desktop's own dialogs are closed this often (cmx/popups.py)
 NET_WATCH_INTERVAL = 2.0
 RSS_ONLINE, RSS_OFFLINE = 60.0, 900.0
 EDGE_PROBE_INTERVAL = 30.0
@@ -208,6 +208,7 @@ class Player:
         self._boot_reported = False
         self.port_conflicts: Dict[str, dict] = {}     # service -> {port, holder, reported}
         self._port_task: Optional[asyncio.Task] = None
+        self._popup_task: Optional[asyncio.Task] = None
         self.started_at = _utc_now()
         self._started_wall = time.time()
         self.local_ip: Optional[str] = None
@@ -322,7 +323,12 @@ class Player:
             await asyncio.to_thread(display.keep_desktop_awake)
         elif not os.environ.get("DISPLAY"):
             os.environ["DISPLAY"] = self.settings.display
-        _suppress_desktop_popups()
+        if sys.platform.startswith("linux"):
+            switched = await asyncio.to_thread(popups.disable_sources, Path.home())
+            if switched:
+                log.info(f"[POPUPS] switched off: {'; '.join(switched)}")
+            popups.wake_screensaver()
+            self._popup_task = asyncio.ensure_future(self._popup_loop())
 
         if self._enable_local_api:
             self.local_api = LocalApiServer(self.paths.local_api_key, self._device_info,
@@ -375,7 +381,8 @@ class Player:
 
     async def shutdown(self) -> None:
         log.info("Shutting down...")
-        for t in list(self._routines.values()) + [self._enroll_task, self._wall_task, self._fetch_task, self._port_task]:
+        for t in list(self._routines.values()) + [self._enroll_task, self._wall_task, self._fetch_task, self._port_task,
+                                                  self._popup_task]:
             if t and not t.done():
                 t.cancel()
         self.preview.stop()
@@ -1991,6 +1998,28 @@ class Player:
                 pass
             self._rss_wake.clear()
 
+    async def _popup_loop(self) -> None:
+        """Close the desktop's own dialogs (upgrade offers, crash reports, update
+        notices) that would sit over the content: at start, then every
+        POPUP_INTERVAL seconds, since they can appear at any time."""
+        first = True
+        while not self._stop.is_set():
+            try:
+                closed = await asyncio.to_thread(popups.kill_popups)
+                if closed:
+                    log.info(f"[POPUPS] closed {', '.join(closed)}")
+                elif first:
+                    log.info("Desktop popups suppressed")
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                log.debug(f"[POPUPS] check failed: {e}")
+            first = False
+            try:
+                await asyncio.wait_for(self._stop.wait(), timeout=POPUP_INTERVAL)
+            except asyncio.TimeoutError:
+                pass
+
     async def _info_loop(self) -> None:
         while not self._stop.is_set():
             try:
@@ -2082,22 +2111,3 @@ class Player:
             return []
         return ndi_engine.find_sources(timeout_ms=3000)
 
-
-def _suppress_desktop_popups() -> None:
-    """Kill notification daemons and update notifiers so nothing pops up
-    over the fullscreen content (signage machines do not need them)."""
-    if not sys.platform.startswith("linux"):
-        return
-    names = ["dunst", "notify-osd", "xfce4-notifyd", "mako", "swaync",
-             "mate-notification-daemon", "lxqt-notificationd", "cinnamon-notificationd",
-             "update-notifier", "update-manager", "gnome-software", "packageupdater", "mintupdate"]
-    for name in names:
-        try:
-            subprocess.run(["pkill", "-x", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except Exception:
-            pass
-    try:
-        subprocess.Popen(["xdg-screensaver", "reset"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except Exception:
-        pass
-    log.info("Desktop popups suppressed")
