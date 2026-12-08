@@ -50,6 +50,20 @@ def is_available() -> bool:
 # NDI Source Discovery
 # ---------------------------------------------------------------------------
 
+_last_sources: Optional[List[str]] = None
+
+
+def note_sources(names: List[str]) -> bool:
+    """Log the source list when it changes (the player scans every 30 s); True
+    when it was logged."""
+    global _last_sources
+    if names == _last_sources:
+        return False
+    _last_sources = list(names)
+    log.info(f"[NDI] Found {len(names)} source(s): {names}")
+    return True
+
+
 def find_sources(timeout_ms: int = 3000) -> List[Dict[str, str]]:
     """
     Scan for NDI sources on the network.
@@ -73,7 +87,7 @@ def find_sources(timeout_ms: int = 3000) -> List[Dict[str, str]]:
                 "name": s.ndi_name,
                 "url": getattr(s, "url_address", ""),
             })
-        log.info(f"[NDI] Found {len(result)} source(s): {[s['name'] for s in result]}")
+        note_sources([s["name"] for s in result])
         return result
     except Exception as e:
         log.error(f"[NDI] Source scan error: {e}")

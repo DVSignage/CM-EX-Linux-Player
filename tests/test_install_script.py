@@ -223,3 +223,73 @@ def test_service_shares_the_x_sockets_despite_private_tmp(script):
     unit = service_unit(script)
     assert "PrivateTmp=true" in unit
     assert "BindPaths=-/tmp/.X11-unix" in unit
+
+
+# --- log storage ---------------------------------------------------------------
+
+UBUNTU_RSYSLOG_ROTATE = """/var/log/syslog
+/var/log/mail.log
+/var/log/kern.log
+{
+\trotate 4
+\tweekly
+\tmissingok
+\tnotifempty
+\tcompress
+\tdelaycompress
+\tsharedscripts
+\tpostrotate
+\t\t/usr/lib/rsyslog/rsyslog-rotate
+\tendscript
+}
+"""
+
+
+def limit_logs(script: str, root) -> subprocess.CompletedProcess:
+    return run_bash(PRELUDE + function_source(script, "limit_log_storage")
+                    + f'ROOT="{root}" limit_log_storage\n')
+
+
+@pytest.mark.parametrize("script", SCRIPTS)
+def test_log_storage_is_capped(script, tmp_path):
+    # A week of syslog was 558 MB and the journal 1.9 GB on a player PC:
+    # journald may take 10 % of the disk, and syslog rotated weekly with no size cap.
+    (tmp_path / "etc" / "logrotate.d").mkdir(parents=True)
+    (tmp_path / "etc" / "logrotate.d" / "rsyslog").write_text(UBUNTU_RSYSLOG_ROTATE)
+    (tmp_path / "etc" / "apt" / "apt.conf.d").mkdir(parents=True)
+
+    for _ in range(2):                                   # a re-install changes nothing
+        r = limit_logs(script, tmp_path)
+        assert r.returncode == 0, r.stderr
+
+    journald = (tmp_path / "etc/systemd/journald.conf.d/50-signage-player.conf").read_text()
+    assert "[Journal]" in journald
+    assert "SystemMaxUse=200M" in journald and "MaxRetentionSec=14day" in journald
+    rotate = (tmp_path / "etc/logrotate.d/rsyslog").read_text()
+    assert rotate.count("maxsize 50M") == 1
+    assert "\trotate 4\n\tmaxsize 50M\n" in rotate          # inside the block, same indent
+    apt = (tmp_path / "etc/apt/apt.conf.d/52signage-player").read_text()
+    assert 'AutocleanInterval "7"' in apt
+
+
+@pytest.mark.parametrize("script", SCRIPTS)
+def test_log_storage_without_rsyslog_or_apt(script, tmp_path):
+    r = limit_logs(script, tmp_path)
+    assert r.returncode == 0, r.stderr
+    assert (tmp_path / "etc/systemd/journald.conf.d/50-signage-player.conf").exists()
+    assert not (tmp_path / "etc/logrotate.d").exists()
+    assert not (tmp_path / "etc/apt").exists()
+
+
+@pytest.mark.parametrize("script", SCRIPTS)
+def test_log_storage_keeps_an_existing_size_cap(script, tmp_path):
+    (tmp_path / "etc" / "logrotate.d").mkdir(parents=True)
+    mine = UBUNTU_RSYSLOG_ROTATE.replace("\tweekly\n", "\tweekly\n\tmaxsize 10M\n")
+    (tmp_path / "etc" / "logrotate.d" / "rsyslog").write_text(mine)
+    assert limit_logs(script, tmp_path).returncode == 0
+    assert (tmp_path / "etc/logrotate.d/rsyslog").read_text() == mine
+
+
+def test_both_installers_cap_logs_the_same_way():
+    assert function_source("install.sh", "limit_log_storage") == \
+        function_source("offline-install.sh", "limit_log_storage")

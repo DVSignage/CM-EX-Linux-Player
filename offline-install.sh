@@ -457,6 +457,37 @@ if command -v ufw &>/dev/null; then
 fi
 
 # ---------------------------------------------------------------------------
+# Log storage (kept in step with install.sh)
+# ---------------------------------------------------------------------------
+step "Limiting log storage"
+
+limit_log_storage() {
+    # An unattended screen runs for months: journald may take 10 % of the disk
+    # (up to 4 GB), and Ubuntu rotates syslog weekly with no size cap (558 MB in
+    # a week on a player PC). Capped here; the player prunes its own leftovers
+    # (cmx/housekeeping.py). ROOT is for the tests.
+    local root="${ROOT:-}"
+    mkdir -p "$root/etc/systemd/journald.conf.d"
+    printf '[Journal]\nSystemMaxUse=200M\nSystemMaxFileSize=20M\nMaxRetentionSec=14day\n' \
+        > "$root/etc/systemd/journald.conf.d/50-signage-player.conf"
+    local rotate="$root/etc/logrotate.d/rsyslog"
+    if [[ -f "$rotate" ]] && ! grep -q 'maxsize' "$rotate"; then
+        awk '!done && /^[[:space:]]*rotate[[:space:]]+[0-9]+/ {
+                 print; match($0, /^[[:space:]]*/); print substr($0, 1, RLENGTH) "maxsize 50M"; done = 1; next }
+             { print }' "$rotate" > "$rotate.cmx-tmp"
+        cat "$rotate.cmx-tmp" > "$rotate"
+        rm -f "$rotate.cmx-tmp"
+    fi
+    if [[ -d "$root/etc/apt/apt.conf.d" ]]; then
+        printf 'APT::Periodic::AutocleanInterval "7";\n' > "$root/etc/apt/apt.conf.d/52signage-player"
+    fi
+}
+
+limit_log_storage
+systemctl restart systemd-journald 2>/dev/null || true
+ok "Logs capped: journal 200 MB / 14 days, syslog rotated at 50 MB, apt cache cleaned weekly"
+
+# ---------------------------------------------------------------------------
 # Enable and start
 # ---------------------------------------------------------------------------
 step "Starting signage-player service"

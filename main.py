@@ -19,14 +19,26 @@ from cmx.telemetry import install_crash_hook, write_crash_marker
 log = logging.getLogger("player")
 
 
-def main() -> None:
+def setup_logging(level: str) -> None:
+    """The player's own lines at `level`. httpx logs every request at INFO, the
+    heartbeat every 0.65 s: 5,600 lines an hour, 92 % of the log on a player PC.
+    Those show only at DEBUG; failed requests are logged by the player itself."""
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s [%(levelname)s] %(message)s",
         datefmt="%Y-%m-%d %H:%M:%S",
     )
+    chosen = getattr(logging, level, logging.INFO)
+    logging.getLogger().setLevel(chosen)
+    quiet = logging.NOTSET if chosen <= logging.DEBUG else logging.WARNING
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(quiet)
+
+
+def main() -> None:
+    setup_logging("INFO")
     settings = Settings.from_dict(load_config())
-    logging.getLogger().setLevel(getattr(logging, settings.log_level, logging.INFO))
+    setup_logging(settings.log_level)
     log.info(f"CM:EX Linux Player {VERSION}")
 
     paths = Paths(DEFAULT_CONFIG_DIR)
