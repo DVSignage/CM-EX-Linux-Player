@@ -65,14 +65,29 @@ def find_chromium() -> Optional[str]:
     return None
 
 
-def profile_dir_for(exe: str, wanted: Path) -> Path:
-    """A snap Chromium (Ubuntu) may not write hidden folders such as
-    ~/.config; its profile goes under ~/snap/chromium/common instead."""
+def _is_snap(exe: str) -> bool:
     try:
         resolved = str(Path(exe).resolve())
     except OSError:
         resolved = exe
     if exe.startswith("/snap/") or resolved.startswith("/snap/") or resolved.endswith("/snap"):
+        return True
+    # Ubuntu's /usr/bin/chromium-browser is not the browser but a short script
+    # that runs the snap (`exec /snap/bin/chromium "$@"`)
+    try:
+        with open(resolved, "rb") as f:
+            head = f.read(4096)
+    except OSError:
+        return False
+    return head.startswith(b"#!") and b"/snap/bin/chromium" in head
+
+
+def profile_dir_for(exe: str, wanted: Path) -> Path:
+    """A snap Chromium (Ubuntu) may not write hidden folders such as
+    ~/.config; its profile goes under ~/snap/chromium/common instead. Handed one
+    it cannot write, it stops with "Failed To Create Data Directory" and, with
+    no screen to show that on, crashes at every launch."""
+    if _is_snap(exe):
         return Path.home() / "snap" / "chromium" / "common" / wanted.name
     return wanted
 
