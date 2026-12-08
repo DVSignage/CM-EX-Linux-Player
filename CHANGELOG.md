@@ -5,6 +5,14 @@ All notable changes to the CM:EX Linux Player.
 ## [Unreleased]
 
 ### Fixed
+- On Ubuntu the kiosk could crash at every launch and leave the screen dark:
+  `/usr/bin/chromium-browser` is a script that runs the snap, which the
+  player did not recognise as one, so it gave Chromium a profile under
+  `~/.config` that a snap may not write. Chromium stopped with "Failed To
+  Create Data Directory" and, with no screen to show it on, crashed
+  (`exit code -5`). On a player PC that was 18 000 relaunches in a week and
+  90 GB of crash metrics. The wrapper script is now recognised and the
+  profile goes under `~/snap/chromium/common`.
 - Ubuntu's own dialogs could sit over the content ("Ubuntu 26.04 LTS Upgrade
   Available", crash reports, update notices): the player closed popups once,
   at start, and only by exact process name, which never matches these Python
