@@ -25,7 +25,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from . import VERSION
-from . import cdp, display, popups
+from . import cdp, display, housekeeping, popups
 from . import faults as F
 from . import inventory as inv
 from .browser import Browser, find_chromium
@@ -69,13 +69,14 @@ TELEMETRY_INTERVAL = 60.0
 HEALTH_INTERVAL = 60.0
 INFO_INTERVAL = 30.0
 POPUP_INTERVAL = 15.0        # the desktop's own dialogs are closed this often (cmx/popups.py)
+HOUSEKEEPING_INTERVAL = 3600.0   # leftovers pruned and free space checked (cmx/housekeeping.py)
 NET_WATCH_INTERVAL = 2.0
 RSS_ONLINE, RSS_OFFLINE = 60.0, 900.0
 EDGE_PROBE_INTERVAL = 30.0
 STALE_404_HOLD = 120.0
 EMPTY_REFETCH_THROTTLE = 3.0
 OFFLINE_NOTICE_SECONDS = 6.0
-COMMAND_LOG_SUMMARY = 30.0
+COMMAND_LOG_SUMMARY = 600.0   # one line per 10 min for a command the CMS keeps re-sending
 PLAYLIST_FETCH_FAULT_AFTER = 3
 PROOF_MIN_SECONDS = 0.25
 WEB_PROBE_TTL = 600.0
@@ -209,6 +210,7 @@ class Player:
         self.port_conflicts: Dict[str, dict] = {}     # service -> {port, holder, reported}
         self._port_task: Optional[asyncio.Task] = None
         self._popup_task: Optional[asyncio.Task] = None
+        self._housekeeping_task: Optional[asyncio.Task] = None
         self.started_at = _utc_now()
         self._started_wall = time.time()
         self.local_ip: Optional[str] = None
@@ -329,6 +331,7 @@ class Player:
                 log.info(f"[POPUPS] switched off: {'; '.join(switched)}")
             popups.wake_screensaver()
             self._popup_task = asyncio.ensure_future(self._popup_loop())
+        self._housekeeping_task = asyncio.ensure_future(self._housekeeping_loop())
 
         if self._enable_local_api:
             self.local_api = LocalApiServer(self.paths.local_api_key, self._device_info,
@@ -382,7 +385,7 @@ class Player:
     async def shutdown(self) -> None:
         log.info("Shutting down...")
         for t in list(self._routines.values()) + [self._enroll_task, self._wall_task, self._fetch_task, self._port_task,
-                                                  self._popup_task]:
+                                                  self._popup_task, self._housekeeping_task]:
             if t and not t.done():
                 t.cancel()
         self.preview.stop()
@@ -2017,6 +2020,30 @@ class Player:
             first = False
             try:
                 await asyncio.wait_for(self._stop.wait(), timeout=POPUP_INTERVAL)
+            except asyncio.TimeoutError:
+                pass
+
+    async def _housekeeping_loop(self) -> None:
+        """Prune what the player and its browsers leave behind and warn the CMS
+        before the disk is full: at start, then every HOUSEKEEPING_INTERVAL."""
+        warned = False
+        while not self._stop.is_set():
+            try:
+                removed, freed = await asyncio.to_thread(housekeeping.tidy, self.paths)
+                if removed:
+                    log.info(f"[STORAGE] removed {removed} files ({freed / 1024 ** 2:.0f} MB) "
+                             f"of browser metrics, crash reports and stale partial downloads")
+                low = await asyncio.to_thread(housekeeping.low_disk, str(self.paths.base))
+                self.faults.put(F.DISK, low)
+                if low and not warned:
+                    log.warning(f"[STORAGE] {low}")
+                warned = bool(low)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                log.debug(f"[STORAGE] housekeeping failed: {e}")
+            try:
+                await asyncio.wait_for(self._stop.wait(), timeout=HOUSEKEEPING_INTERVAL)
             except asyncio.TimeoutError:
                 pass
 

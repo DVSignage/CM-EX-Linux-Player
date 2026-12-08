@@ -4,6 +4,25 @@ All notable changes to the CM:EX Linux Player.
 
 ## [Unreleased]
 
+### Added
+- Storage housekeeping (`cmx/housekeeping.py`), at start and hourly: Chromium
+  metrics files (`BrowserMetrics/*.pma`, a day and 64 MB at most) and crash
+  reports (a week and 128 MB at most) in the kiosk's, the browser window's and
+  Chromium's default profile, and partial downloads nobody resumed for a week,
+  are deleted (`[STORAGE] removed N files (X MB) …`). A disk under 5 % or 2 GB
+  free raises a `disk` fault on the heartbeat ("Storage almost full: 1.5 GB
+  free (3 %)"), cleared when space is back.
+- The installers cap system logs: journald at 200 MB / 14 days
+  (`/etc/systemd/journald.conf.d/50-signage-player.conf`), syslog rotated at
+  50 MB as well as weekly, and the apt package cache cleaned weekly.
+
+### Changed
+- Much quieter log at INFO: httpx's line per request (the heartbeat, every
+  0.65 s, 92 % of all lines) shows only at `log_level: DEBUG`; NDI sources are
+  logged when they change, not every 30 s; a command the CMS keeps re-sending is
+  summarised every 10 min instead of every 30 s. On a player PC: 1,035 lines in
+  10 min before, 15 in 5 min after.
+
 ### Fixed
 - On Ubuntu the kiosk could crash at every launch and leave the screen dark:
   `/usr/bin/chromium-browser` is a script that runs the snap, which the

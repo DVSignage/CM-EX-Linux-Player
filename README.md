@@ -272,8 +272,24 @@ EOF
 | `~/.config/signage-player/crash/` | Crash records, reported at the next start |
 | `~/.config/signage-player/local-api.key` | Key for the local preview routes (0600) |
 | `/etc/systemd/system/signage-player.service` | Systemd service unit |
+| `/etc/systemd/journald.conf.d/50-signage-player.conf` | Journal capped at 200 MB / 14 days (set by the installer) |
 
 `~` is the home of the user the service runs as (the desktop user chosen by `install.sh`).
+
+### Storage
+
+The screen is meant to run for months unattended, so nothing it writes grows
+without a limit:
+
+- **Logs:** the player logs little at `INFO` (set `log_level: DEBUG` to see every
+  CMS request). The installer caps the journal at 200 MB / 14 days, rotates
+  syslog at 50 MB as well as weekly, and has apt clean its package cache weekly.
+- **Media cache:** the files of the last `cache.keep_playlists` playlists.
+- **Housekeeping**, at start and every hour: Chromium's metrics files and crash
+  reports are kept for a day / a week and within 64 MB / 128 MB; partial
+  downloads nobody resumed for a week are deleted.
+- **Low disk:** under 5 % or 2 GB free, the CMS shows "Storage almost full" for
+  the player.
 
 ---
 

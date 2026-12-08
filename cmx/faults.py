@@ -15,12 +15,13 @@ RENDERER = "renderer"
 PLAYLIST_FETCH = "playlist_fetch"
 DOWNLOADS = "downloads"
 CACHE_FULL = "cache_full"
+DISK = "disk"
 LIVE_SIGNAL = "live_signal"
 ITEMS_FAIL = "items_fail"
 PORT = "port"
 
 ORDER = [CREDENTIAL, NOTHING_PLAYS, RENDERER, PLAYLIST_FETCH, DOWNLOADS,
-         CACHE_FULL, LIVE_SIGNAL, ITEMS_FAIL, PORT]
+         CACHE_FULL, DISK, LIVE_SIGNAL, ITEMS_FAIL, PORT]
 
 DEFAULT_HOLD = 10.0
 
@@ -84,6 +85,11 @@ def playlist_fetch_message(failures: int, why: str, offline_copy: bool) -> str:
 
 def cache_full_message(gb: int) -> str:
     return f"The content cache is full ({gb} GB): new content cannot be downloaded"
+
+
+def disk_message(free_bytes: int, total_bytes: int) -> str:
+    percent = 100.0 * free_bytes / total_bytes if total_bytes else 0.0
+    return f"Storage almost full: {free_bytes / 1024 ** 3:.1f} GB free ({percent:.0f} %)"
 
 
 def port_message(port: int, why: str) -> str:
